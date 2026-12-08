@@ -85,6 +85,10 @@ html, body {
 #next { display: none; font-weight: 400; font-size: 11.5px; color: var(--sub); }
 #next.show { display: block; }
 #next-label { color: var(--accent); font-weight: 600; }
+#next-text::before { content: "\00B7  "; }
+#art-wrap { position: relative; flex: 0 0 auto; }
+#side { flex: 0 0 auto; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+#cover, #progress, #time { display: none; }
 
 #eq { flex: 0 0 auto; display: flex; align-items: flex-end; gap: 3px; height: 16px; }
 #eq span {
@@ -103,3 +107,192 @@ html, body {
 /* Paused: the record stops and the bars settle. */
 #pill.paused #disc { animation-play-state: paused; }
 #pill.paused #eq span { animation: none; transform: scaleY(0.3); opacity: 0.6; }
+
+/* ---------- default card; ?style=pill skips all of this ----------
+   A record sleeve with the vinyl peeking out, on a card tinted by the cover
+   art itself, with a hairline of song progress along the bottom. */
+body.card #pill {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  gap: 14px;
+  height: 84px;
+  padding: 10px 16px 12px 10px;
+  border-radius: 14px;
+  background: rgba(8, 10, 18, 0.86);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  backdrop-filter: none;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
+}
+/* --art is the cover art (set by the JS): blown up and blurred into a wash of
+   the song's own colours, then darkened on the text side. */
+body.card #pill::before,
+body.card #pill::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  pointer-events: none;
+}
+body.card #pill::before {
+  inset: -40px;
+  background: var(--art, none) center / cover no-repeat;
+  filter: blur(28px) saturate(1.6);
+  opacity: 0.55;
+  transition: opacity 0.8s ease;
+}
+body.card #pill::after {
+  inset: 0;
+  background: linear-gradient(90deg, rgba(8, 10, 18, 0.15), rgba(8, 10, 18, 0.7) 55%);
+}
+
+/* sleeve + record */
+body.card #art-wrap { width: 88px; height: 62px; }
+body.card #cover {
+  display: block;
+  position: absolute;
+  z-index: 2;
+  left: 0;
+  top: 0;
+  width: 62px;
+  height: 62px;
+  border-radius: 6px;
+  overflow: hidden;
+  background: linear-gradient(135deg, #3A3F52, #1A1D27);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.55), inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+body.card #cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
+body.card #cover.empty img { display: none; }
+body.card #cover.empty::after {
+  content: "\266A";
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: 26px;
+  color: rgba(255, 255, 255, 0.35);
+}
+body.card #disc {
+  position: absolute;
+  z-index: 1;
+  left: 4px;
+  top: 4px;
+  width: 54px;
+  height: 54px;
+  border: none;
+  background:
+    radial-gradient(circle, transparent 0 21%, rgba(0, 0, 0, 0.7) 22% 24%, transparent 25% 93%, rgba(255, 255, 255, 0.28) 95%, rgba(255, 255, 255, 0.08) 98%),
+    repeating-radial-gradient(circle, #1A1A1F 0 1px, #2E2E35 1px 2px);
+  box-shadow: 2px 2px 8px rgba(0, 0, 0, 0.6);
+  translate: 28px 0;
+  transition: translate 0.8s cubic-bezier(0.2, 0.8, 0.3, 1);
+}
+/* the centre label is the cover art again, like a pressed record */
+body.card #disc img {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 22px;
+  height: 22px;
+  margin: -11px 0 0 -11px;
+  border-radius: 50%;
+}
+body.card #hole {
+  z-index: 1;
+  width: 4px;
+  height: 4px;
+  margin: -2px 0 0 -2px;
+  border: none;
+  background: #0A0A0C;
+}
+/* light catching the grooves: sits on top of the record but doesn't spin */
+body.card #art-wrap::after {
+  content: "";
+  position: absolute;
+  z-index: 1;
+  left: 32px;
+  top: 4px;
+  width: 54px;
+  height: 54px;
+  border-radius: 50%;
+  background: conic-gradient(from 20deg, transparent 0 30deg, rgba(255, 255, 255, 0.2) 50deg, transparent 70deg 210deg, rgba(255, 255, 255, 0.14) 230deg, transparent 250deg);
+  transition: translate 0.8s cubic-bezier(0.2, 0.8, 0.3, 1), opacity 0.8s ease;
+  pointer-events: none;
+}
+/* paused: the record slides back into its sleeve */
+body.card #pill.paused #disc { translate: 2px 0; }
+body.card #pill.paused #art-wrap::after { translate: -26px 0; opacity: 0; }
+body.card #pill.paused::before { opacity: 0.3; }
+
+/* text */
+body.card #meta { gap: 0; }
+body.card #title { font-size: 16.5px; color: #FFFFFF; }
+body.card #artist { font-size: 12.5px; font-weight: 500; color: rgba(255, 255, 255, 0.72); }
+body.card #next { margin-top: 3px; font-size: 11px; font-weight: 400; color: rgba(255, 255, 255, 0.58); }
+body.card #next.show { display: flex; align-items: center; gap: 6px; }
+body.card #next-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+body.card #next-text::before { content: none; }
+body.card #next-label {
+  flex: 0 0 auto;
+  padding: 0 5px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  border-radius: 4px;
+  font-size: 9.5px;
+  font-weight: 600;
+  line-height: 14px;
+  color: rgba(255, 255, 255, 0.85);
+  text-shadow: none;
+}
+
+/* right side: bars over elapsed time */
+body.card #eq span { background: #FFFFFF; }
+body.card #side #time {
+  display: block;
+  font-size: 10.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: rgba(255, 255, 255, 0.6);
+}
+body.card #side #time:empty { display: none; }
+
+body.card #progress {
+  display: block;
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: rgba(255, 255, 255, 0.1);
+}
+body.card #progress-fill {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0.45), #FFFFFF);
+  box-shadow: 0 0 6px rgba(255, 255, 255, 0.6);
+  transform-origin: left;
+  transform: scaleX(0);
+}
+
+/* Song change: the text flows in staggered, the new sleeve drops in, and the
+   record slides out of it again. */
+body.card #pill.swap #meta { animation: none; }
+body.card #pill.swap #title,
+body.card #pill.swap #artist,
+body.card #pill.swap #next { animation: card-in 0.6s cubic-bezier(0.2, 0.8, 0.3, 1) both; }
+body.card #pill.swap #artist { animation-delay: 75ms; }
+body.card #pill.swap #next { animation-delay: 150ms; }
+body.card #pill.swap #cover { animation: cover-in 0.55s cubic-bezier(0.34, 1.4, 0.64, 1) both; }
+body.card #pill.swap #disc { animation: spin 6s linear infinite, record-out 0.9s cubic-bezier(0.2, 0.8, 0.3, 1) 0.2s backwards; }
+@keyframes card-in {
+  from { opacity: 0; transform: translateY(8px); filter: blur(4px); }
+  to { opacity: 1; transform: none; filter: blur(0); }
+}
+@keyframes cover-in {
+  from { opacity: 0; scale: 0.85; }
+  to { opacity: 1; scale: 1; }
+}
+@keyframes record-out {
+  from { translate: 2px 0; }
+}
+/* .swap stays on after a song change, so restate paused over its animation shorthand. */
+body.card #pill.paused #disc { animation-play-state: paused; }

@@ -778,6 +778,7 @@ const PAGE_ROUTES = {
   '/pinned': 'widgets/pinned/pinned.html',
   '/panel': 'widgets/panel/panel.html',
   '/top-donate': 'widgets/top-donate/top-donate.html',
+  '/top-donate-list': 'widgets/top-donate-list/top-donate-list.html',
   '/summary': 'widgets/summary/summary.html',
   '/gifts': 'widgets/gifts/gifts.html',
   '/timer': 'widgets/timer/timer.html',

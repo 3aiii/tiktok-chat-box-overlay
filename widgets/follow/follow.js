@@ -1,8 +1,9 @@
-// Pill-shaped follow alert: one alert per new follower, queued.
+// Follow alert (a ticket by default, ?style=pill for the old pill): one alert per new follower, queued.
 // Fed by the WS message { type: 'follow', user, nickname, avatarUrl }.
 // Query string:
 //   seconds -- how long each alert stays fully shown (2.5-10, default 4)
-//   accent  -- hex without '#', main colour (default FF8A3D orange)
+//   accent  -- hex without '#', main colour for ?style=pill (default FF8A3D orange)
+//   style   -- pill: the old orange pill with confetti instead of the default ticket
 //   demo    -- 1 loops sample names without a live connection (for positioning in OBS)
 const params = new URLSearchParams(location.search);
 const HOLD_MS = Math.min(10, Math.max(2.5, Number(params.get("seconds")) || 4)) * 1000;
@@ -18,6 +19,12 @@ const STEPS = [
   ["close", 320], // pill shrinks back to a circle
   ["gone", 480],  // circle pops out
 ];
+
+const CARD = params.get("style") !== "pill";
+if (CARD) {
+  document.body.classList.add("card");
+  document.body.style.setProperty("--hold", `${HOLD_MS}ms`);
+}
 
 const rootStyle = document.documentElement.style;
 const accentParam = params.get("accent");
@@ -114,6 +121,28 @@ function fill(follower) {
   imgEl.onerror = () => imgEl.classList.remove("loaded");
   if (follower.avatarUrl) imgEl.src = follower.avatarUrl;
   else imgEl.removeAttribute("src");
+  if (CARD) fillTicket(follower, name, chars);
+}
+
+// The ticket: photo stub (on a blurred wash of the photo), name, @handle, and
+// the time they followed.
+function fillTicket(follower, name, chars) {
+  $("t-name").textContent = name;
+  $("t-handle").textContent = follower.user && follower.user !== name ? `@${follower.user}` : "";
+  $("t-time").textContent = new Date().toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit", hour12: false });
+  $("t-initial").textContent = (chars[0] || "?").toUpperCase();
+
+  const avatar = $("t-avatar");
+  avatar.classList.remove("loaded");
+  avatar.onload = () => avatar.classList.add("loaded");
+  avatar.onerror = () => avatar.classList.remove("loaded");
+  if (follower.avatarUrl) {
+    avatar.src = follower.avatarUrl;
+    stageEl.style.setProperty("--avatar", `url(${JSON.stringify(follower.avatarUrl)})`);
+  } else {
+    avatar.removeAttribute("src");
+    stageEl.style.removeProperty("--avatar");
+  }
 }
 
 // ---- alert queue ----
@@ -164,7 +193,7 @@ if (params.get("demo") === "1") {
   const pushSample = () => {
     const s = SAMPLE[n % SAMPLE.length];
     enqueue({
-      user: "demo-" + n, // unique per round so the dedupe doesn't swallow the loop
+      user: (s.nickname.replace(/[^a-z0-9_]/gi, "").toLowerCase() || "viewer") + "_" + n, // unique per round so the dedupe doesn't swallow the loop
       nickname: s.nickname,
       avatarUrl: s.avatar ? `https://i.pravatar.cc/150?u=${encodeURIComponent(s.nickname)}` : "",
     });

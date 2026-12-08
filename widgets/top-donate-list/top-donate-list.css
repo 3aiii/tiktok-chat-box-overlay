@@ -1,0 +1,151 @@
+@import url("/widgets/shared/kanit.css");
+
+:root {
+  --text: #FFFFFF;
+  --accent: #FFFFFF; /* amount colour from rank 4 down, overridable with ?accent=RRGGBB */
+  --row-h: 41px;
+  --hold: 6s; /* set from ?seconds= by the JS; drives the pager fill */
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  font-family: "Kanit", "Segoe UI", "Sarabun", sans-serif;
+  overflow: hidden;
+}
+
+#card {
+  width: 560px;
+  margin: 24px;
+  padding: 18px 34px;
+  border-radius: 20px;
+  background: rgba(6, 8, 18, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.45);
+  color: var(--text);
+}
+
+#title {
+  margin: 0 0 10px;
+  font-size: 33px;
+  white-space: nowrap;
+  font-weight: 700;
+  line-height: 1.15;
+  text-align: center;
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.7);
+}
+
+/* ---------- rows ---------- */
+#list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  perspective: 700px;
+}
+#list li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: var(--row-h);
+  font-size: 25px;
+  font-weight: 600;
+  color: #FFFFFF;
+  text-shadow: 0 2px 4px rgba(0, 0, 0, 0.7);
+  transform-origin: 50% 50%;
+  backface-visibility: hidden;
+  will-change: transform, opacity;
+}
+/* One column for the rank so names line up whether it's "4)" or a plate. */
+#list .rank {
+  flex: 0 0 32px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- top 3: the whole row in its medal colour, a size up ---------- */
+#list li.r1, #list li.r2, #list li.r3 { font-size: 28px; font-weight: 700; }
+#list li.r1 { color: #FFD54A; }
+#list li.r2 { color: #DCE2EC; }
+#list li.r3 { color: #E9A877; }
+#list li:not(.r1):not(.r2):not(.r3) .amt { color: var(--accent); }
+
+#list .name {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#list .amt {
+  flex: 0 0 auto;
+  margin-left: 8px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Split-flap page change (timing driven by the JS, one row at a time): the
+   row tips away from the viewer, then the new one swings down past level and
+   settles, like a flap hitting its stop. */
+#list li.leave { animation: row-out 0.24s cubic-bezier(0.55, 0, 0.9, 0.4) both; }
+#list li.enter { animation: row-in 0.62s cubic-bezier(0.2, 0.75, 0.25, 1) both; }
+#list li.bump .amt { animation: bump 0.9s ease; }
+
+@keyframes row-out {
+  from { transform: rotateX(0); opacity: 1; }
+  to { transform: rotateX(-88deg); opacity: 0.25; }
+}
+@keyframes row-in {
+  0% { transform: rotateX(88deg); opacity: 0.25; }
+  60% { transform: rotateX(-7deg); opacity: 1; }
+  82% { transform: rotateX(2deg); }
+  100% { transform: rotateX(0); opacity: 1; }
+}
+@keyframes bump {
+  0% { transform: scale(1); }
+  30% { transform: scale(1.18); color: #FFD54A; }
+  100% { transform: scale(1); }
+}
+
+/* ---------- pager: one pill per page, the current one fills over its hold ---------- */
+#pager {
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 10px;
+}
+#card.single #pager { display: none; }
+#pager span {
+  position: relative;
+  width: 8px;
+  height: 6px;
+  border-radius: 3px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.2);
+  transition: width 0.45s cubic-bezier(0.2, 0.8, 0.3, 1);
+}
+#pager span.on { width: 40px; }
+#pager span.on::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 3px;
+  background: #FFFFFF;
+  transform-origin: left;
+  animation: fill var(--hold) linear both;
+}
+@keyframes fill {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
+
+#empty {
+  display: none;
+  padding: 8px 0 4px;
+  font-size: 22px;
+  text-align: center;
+  opacity: 0.7;
+}
+#card.is-empty #empty { display: block; }
+#card.is-empty #list, #card.is-empty #pager { display: none; }

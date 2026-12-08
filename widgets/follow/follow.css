@@ -161,3 +161,197 @@ html, body {
   20% { opacity: 1; }
   100% { transform: translate(var(--hx), -46px) scale(1); opacity: 0; }
 }
+
+
+body.card { --hold: 4s; } /* set from ?seconds= by the JS */
+/* ---------- default: a ticket; ?style=pill shows the pill above instead ----------
+   Same idea as the /ytmusic record sleeve: a physical object rather than a
+   generic card. Stub with the follower's photo, a perforation, their name and
+   @handle, the time they followed, and a stamp that lands on it. */
+#ticket { display: none; }
+body.card #stage { padding: 24px; }
+body.card #pill { display: none; }
+
+body.card #ticket {
+  --stub: 92px;
+  position: relative;
+  display: block;
+  width: 420px;
+  height: 92px;
+  color: #FFFFFF;
+  filter: drop-shadow(0 8px 18px rgba(0, 0, 0, 0.5));
+  /* own GPU layer: the shadow and the notch mask are drawn once and then just
+     moved, instead of being re-rendered every frame of the slide */
+  will-change: transform, opacity;
+  opacity: 0;
+  transform: translateY(26px) rotate(-2.5deg);
+}
+/* Two half-height mask layers, each with one notch, so it works without
+   mask-composite (older OBS browser sources). */
+body.card #ticket-body {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  border-radius: 10px;
+  overflow: hidden;
+  background: rgba(14, 16, 24, 0.94);
+  -webkit-mask:
+    radial-gradient(circle at var(--stub) 0, transparent 8px, #000 8.5px) top / 100% 51% no-repeat,
+    radial-gradient(circle at var(--stub) 100%, transparent 8px, #000 8.5px) bottom / 100% 51% no-repeat;
+  mask:
+    radial-gradient(circle at var(--stub) 0, transparent 8px, #000 8.5px) top / 100% 51% no-repeat,
+    radial-gradient(circle at var(--stub) 100%, transparent 8px, #000 8.5px) bottom / 100% 51% no-repeat;
+}
+
+/* stub: the photo on a wash of its own colours */
+#stub {
+  position: relative;
+  flex: 0 0 var(--stub);
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  background: #1C1F2B;
+}
+#stub-wash {
+  position: absolute;
+  inset: -30px;
+  background: var(--avatar, none) center / cover no-repeat;
+  filter: blur(18px) saturate(1.5) brightness(0.8);
+}
+#t-face {
+  position: relative;
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  background: linear-gradient(145deg, #3A3F52, #1A1D27);
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.9), 0 4px 12px rgba(0, 0, 0, 0.5);
+}
+#t-initial { font-size: 22px; font-weight: 700; color: rgba(255, 255, 255, 0.85); }
+#t-avatar { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity 0.35s ease; }
+#t-avatar.loaded { opacity: 1; }
+
+/* perforation */
+#t-main {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 0 100px 0 18px;
+  border-left: 2px dashed rgba(255, 255, 255, 0.16);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
+}
+#t-top {
+  display: flex;
+  gap: 6px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: rgba(255, 255, 255, 0.5);
+  white-space: nowrap;
+}
+#t-time { font-variant-numeric: tabular-nums; }
+#t-time::before { content: "\00B7  "; }
+#t-name {
+  font-size: 21px;
+  font-weight: 700;
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#t-handle {
+  font-size: 12px;
+  font-weight: 400;
+  color: rgba(255, 255, 255, 0.58);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#t-handle:empty { display: none; }
+
+/* time left on screen, draining under the name side */
+#drain {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: rgba(255, 255, 255, 0.8);
+  transform-origin: left;
+  transform: scaleX(0);
+}
+
+/* the stamp */
+#stamp {
+  position: absolute;
+  z-index: 1;
+  right: 16px;
+  top: 50%;
+  width: 78px;
+  height: 46px;
+  margin-top: -23px;
+  display: grid;
+  place-items: center;
+  border: 2px solid #FE2C55;
+  border-radius: 8px;
+  outline: 1px solid rgba(254, 44, 85, 0.55);
+  outline-offset: 2px;
+  color: #FE2C55;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  line-height: 1;
+  opacity: 0;
+  transform: rotate(-9deg) scale(1.9);
+}
+
+/* ---------- timeline (phases come from follow.js) ---------- */
+body.card .p-enter #ticket,
+body.card .p-open #ticket,
+body.card .p-show #ticket {
+  opacity: 1;
+  transform: none;
+  transition: opacity 0.45s ease-out, transform 0.9s cubic-bezier(0.16, 1, 0.3, 1);
+}
+body.card .p-leave #ticket,
+body.card .p-close #ticket {
+  opacity: 0;
+  transform: translateY(-12px) scale(0.98);
+  transition: opacity 0.55s cubic-bezier(0.4, 0, 0.6, 1), transform 0.6s cubic-bezier(0.4, 0, 0.6, 1);
+}
+body.card .p-gone #ticket { transition: none; }
+
+body.card #t-main > * { opacity: 0; transform: translateX(-10px); }
+body.card .p-open #t-main > *,
+body.card .p-show #t-main > *,
+body.card .p-leave #t-main > * {
+  opacity: 1;
+  transform: none;
+  transition: opacity 0.6s ease-out, transform 0.8s cubic-bezier(0.16, 1, 0.3, 1);
+}
+body.card .p-open #t-name, body.card .p-show #t-name { transition-delay: 0.08s; }
+body.card .p-open #t-handle, body.card .p-show #t-handle { transition-delay: 0.16s; }
+
+body.card .p-show #stamp,
+body.card .p-leave #stamp {
+  opacity: 0.92;
+  transform: rotate(-9deg) scale(1);
+  transition: transform 0.42s cubic-bezier(0.3, 1.35, 0.5, 1) 0.25s, opacity 0.2s ease-out 0.25s;
+}
+/* the ticket gives a little when the stamp hits */
+body.card .p-show #ticket { animation: thunk 0.45s cubic-bezier(0.3, 0, 0.3, 1) 0.4s; }
+@keyframes thunk {
+  0%, 100% { transform: none; }
+  30% { transform: translateY(2px); }
+}
+
+body.card .p-show #drain { animation: drain var(--hold) linear both; }
+@keyframes drain {
+  from { transform: scaleX(1); }
+  to { transform: scaleX(0); }
+}

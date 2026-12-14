@@ -6,7 +6,12 @@
 // The top gifter of this live (by TikTok room) wears the crown. A cat stays
 // on screen for the rest of the stream -- going quiet doesn't send it away.
 // Totals come from Gift history, so reloading the overlay or restarting the
-// server mid-stream doesn't reset anyone.
+// server mid-stream doesn't reset anyone -- and the cats come straight back
+// too: everyone who earned one with this live's Gifts (and today's donors
+// since the live began) is put back on screen at their size, so a Streamlabs
+// crash or a PC restart mid-stream doesn't empty the ground. After ending the
+// live and going live again (a new room, so a fresh ground), the Panel's
+// "เรียกแมวไลฟ์ก่อนกลับมา" button brings the previous live's cats back.
 //
 // Query params:
 //   coins   -- Gift coins a viewer needs today before their cat appears
@@ -23,6 +28,8 @@
 //              pixels stay even; svg default 56)
 //   bottom  -- px between the walkers' feet and the screen edge (default 16)
 //   joins   -- 1 also spawns viewers who just joined (busy rooms get crowded)
+//   restore -- 0 starts with an empty ground after a reload instead of
+//              bringing this live's cats back (default 1)
 //   demo    -- 1 spawns fake viewers who chat and gift, no server connection
 
 const params = new URLSearchParams(location.search);
@@ -86,6 +93,7 @@ const SIZE =
     : clamp(Number(params.get("size")), 32, 192, 56);
 const CAT_W = STYLE === "sprite" ? SIZE : SIZE * 1.385; // the SVG cat is 72 x 52
 const SPAWN_JOINS = params.get("joins") === "1";
+const RESTORE = params.get("restore") !== "0";
 const DEMO = params.get("demo") === "1";
 const BUBBLE_MS = 6000;
 const BUBBLE_MAX_CHARS = 80;
@@ -103,7 +111,8 @@ const coinsToday = new Map(); // user key -> Gift coins since local midnight
 let coinsDay = new Date().toDateString();
 const coinsThisLive = new Map(); // user key -> Gift coins in the current room
 let roomId = null; // unknown until the server's connection state arrives
-let recentGifts = []; // Gift history of the last day, to rebuild a room's totals
+let recentGifts = []; // Gift history of the last day (two after a Panel restore), to rebuild a room's totals
+let donationsToday = []; // today's EasyDonate donations, to bring donor cats back
 const lastData = new Map(); // user key -> latest event, to respawn the crown holder
 let crownKey = null;
 
@@ -301,7 +310,7 @@ function applyScale(w) {
   // Donors grow on the same curve, one step per MIN_BAHT (40 -> 80 -> 120 ...).
   const steps = isDonor(w.key)
     ? Math.max(0, Math.floor((bahtToday.get(w.key) || 0) / Math.max(1, MIN_BAHT)) - 1)
-    : Math.max(0, Math.floor((coinsToday.get(w.key) || 0) / SCALE_STEP_COINS) - 1);
+    : Math.max(0, Math.floor(Math.max(coinsToday.get(w.key) || 0, w.restoredCoins || 0) / SCALE_STEP_COINS) - 1);
   w.node.style.setProperty("--scale", Math.min(MAX_SCALE, 1 + steps * SCALE_PER_STEP).toFixed(2));
 }
 
@@ -371,6 +380,7 @@ const fmtBaht = (n) => Number(n || 0).toLocaleString("en-US", { maximumFractionD
 
 function handle(data) {
   if (data.type === "tiktok-connection-state") return setRoom(data.roomId);
+  if (data.type === "walkers-restore") return restorePreviousLive();
   rollDay();
   if (data.type === "donation") return handleDonation(data);
   const key = viewerKey(data);
@@ -410,26 +420,35 @@ function handle(data) {
 async function loadRecentGifts() {
   const midnight = new Date();
   midnight.setHours(0, 0, 0, 0);
+  await fetchHistory();
+  for (const d of donationsToday) {
+    const key = donorKey(d.name);
+    bahtToday.set(key, (bahtToday.get(key) || 0) + (d.amount || 0));
+  }
+  for (const e of recentGifts) {
+    const key = viewerKey(e);
+    if (key && e.t >= midnight.getTime()) coinsToday.set(key, (coinsToday.get(key) || 0) + (e.diamondCount || 0));
+  }
+}
+
+// Re-reads the history lists (and who each gifter is) without touching the
+// running totals, which live events have kept up to date since.
+async function fetchHistory(hours = 24) {
   try {
     const res = await fetch("/api/donations-today");
-    for (const d of (await res.json()).donations || []) {
-      const key = donorKey(d.name);
-      bahtToday.set(key, (bahtToday.get(key) || 0) + (d.amount || 0));
-    }
+    donationsToday = (await res.json()).donations || [];
   } catch (err) {
     console.warn("[walkers] couldn't load today's donations:", err.message);
   }
   try {
-    const res = await fetch(`/api/gift-events?from=${Date.now() - 24 * 60 * 60 * 1000}&to=${Date.now() + 1000}`);
+    const res = await fetch(`/api/gift-events?from=${Date.now() - hours * 60 * 60 * 1000}&to=${Date.now() + 1000}`);
     recentGifts = (await res.json()).events || [];
   } catch (err) {
     console.warn("[walkers] couldn't load recent Gifts:", err.message);
   }
   for (const e of recentGifts) {
     const key = viewerKey(e);
-    if (!key) continue;
-    if (e.nickname) lastData.set(key, e);
-    if (e.t >= midnight.getTime()) coinsToday.set(key, (coinsToday.get(key) || 0) + (e.diamondCount || 0));
+    if (key && e.nickname) lastData.set(key, e);
   }
 }
 
@@ -443,6 +462,61 @@ function setRoom(id) {
     const key = viewerKey(e);
     if (key && e.roomId === id) coinsThisLive.set(key, (coinsThisLive.get(key) || 0) + (e.diamondCount || 0));
   }
+  if (RESTORE) restoreWalkers(id);
+  updateCrown();
+}
+
+// Put back the cats room `id`'s live had: gifters who reached the threshold
+// (today, or within that live), and donors who did since its first Gift
+// (donations carry no room). Each comes back quietly, without a jump or
+// bubble, and if there are more than fit, the most recently active win -- the
+// same ones the "max" eviction would have kept.
+function restoreWalkers(id) {
+  const roomCoins = new Map();
+  const lastActive = new Map(); // key -> { t, data }
+  let liveStart = Infinity;
+  for (const e of recentGifts) {
+    const key = viewerKey(e);
+    if (!key || e.roomId !== id) continue;
+    liveStart = Math.min(liveStart, e.t);
+    roomCoins.set(key, (roomCoins.get(key) || 0) + (e.diamondCount || 0));
+    lastActive.set(key, { t: e.t, data: lastData.get(key) || e });
+  }
+  for (const key of lastActive.keys()) {
+    if (!eligible(key) && roomCoins.get(key) < MIN_COINS) lastActive.delete(key);
+  }
+  for (const d of donationsToday) {
+    const key = donorKey(d.name);
+    if (d.t >= liveStart && eligible(key)) lastActive.set(key, { t: d.t, data: { user: key, nickname: d.name } });
+  }
+  const back = [...lastActive.values()].sort((a, b) => a.t - b.t).slice(-MAX_WALKERS);
+  for (const { t, data } of back) {
+    if (walkers.has(viewerKey(data))) continue;
+    const w = walkerFor(data);
+    w.lastSeen = t;
+    w.restoredCoins = roomCoins.get(w.key) || 0; // a live from yesterday keeps its size
+    if (isDonor(w.key)) w.nameTag.classList.add("donor");
+    applyScale(w);
+  }
+}
+
+// The Panel's "bring last live's cats back" button: after going live again
+// (a new room), put back the cats of the most recent other room in the last
+// RESTORE_LOOKBACK_HOURS of Gift history -- two days, so yesterday's live
+// still counts the next evening. History is re-read first -- the copy from
+// page load is missing whatever that live did after it.
+const RESTORE_LOOKBACK_HOURS = 48;
+async function restorePreviousLive() {
+  await fetchHistory(RESTORE_LOOKBACK_HOURS);
+  let previous = null;
+  for (const e of recentGifts) {
+    if (e.roomId && e.roomId !== roomId && (!previous || e.t > previous.t)) previous = e;
+  }
+  if (!previous) {
+    console.warn(`[walkers] no earlier live in the last ${RESTORE_LOOKBACK_HOURS}h of Gift history to restore`);
+    return;
+  }
+  restoreWalkers(previous.roomId);
   updateCrown();
 }
 

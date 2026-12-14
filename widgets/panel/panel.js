@@ -136,6 +136,11 @@ document.getElementById("show-summary").addEventListener("click", () => {
   showToast("ส่ง Session summary ขึ้น /summary แล้ว");
 });
 
+document.getElementById("walkers-restore").addEventListener("click", () => {
+  ws.send({ type: "walkers-restore" });
+  showToast("เรียกแมวของไลฟ์ที่แล้วกลับมาบน /walkers แล้ว");
+});
+
 // ---- TTS controls (same server state as the Control Room's Settings) ----
 // Optimistic like the Control Room: update now, the server's broadcast reconciles.
 const ttsEnabledSwitch = document.getElementById("tts-enabled");
@@ -326,12 +331,51 @@ function renderSongState(state) {
   ]);
 }
 
+// ---- Title requests: "/music <song name>", listed only ----
+const titleReqList = document.getElementById("title-req-list");
+const titleReqEnabledGroup = document.getElementById("title-req-enabled");
+
+bindSeg(titleReqEnabledGroup, (value) => ws.send({ type: "set-song-title-enabled", enabled: value === "on" }));
+
+document.getElementById("title-req-clear").addEventListener("click", () => ws.send({ type: "song-title-clear" }));
+
+// Opens YT Music's own search in a new tab -- the streamer plays from YT Music
+// anyway, and picking the right version by eye beats guessing a top result.
+function searchYtMusic(title) {
+  window.open(`https://music.youtube.com/search?q=${encodeURIComponent(title)}`, "_blank", "noopener");
+}
+
+function renderTitleRequests({ enabled, requests }) {
+  setSegActive(titleReqEnabledGroup, enabled ? "on" : "off");
+  const status = document.getElementById("title-req-status");
+  status.textContent = enabled ? "เปิดรับอยู่ — คนดูพิมพ์ /music ชื่อเพลง" : "ปิดรับอยู่ — /music จะไม่เข้า list";
+  status.className = enabled ? "on" : "";
+  document.getElementById("title-req-count").textContent = requests.length;
+  document.getElementById("title-req-empty").style.display = requests.length ? "none" : "block";
+  titleReqList.replaceChildren(
+    ...requests.map((req) => {
+      const row = songRow(req, null, [
+        { label: "หา", className: "btn-primary", onClick: () => searchYtMusic(req.title) },
+        { label: "ลบ", className: "", onClick: send({ type: "song-title-remove", id: req.id }) },
+      ]);
+      const sub = document.createElement("div");
+      sub.className = "song-row-sub";
+      const time = new Date(req.requestedAt).toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit" });
+      sub.textContent = `${req.nickname}${req.platform === "youtube" ? " (YT)" : ""} · ${time}`;
+      row.querySelector(".song-row-text").appendChild(sub);
+      return row;
+    }),
+  );
+}
+
 ws = connectWS((data) => {
   switch (data.type) {
     case "timer-state":
       return renderTimerState(data);
     case "song-state":
       return renderSongState(data);
+    case "song-title-state":
+      return renderTitleRequests(data);
     case "filler-add-failed":
       fillerErrorEl.textContent = data.reason;
       fillerErrorEl.style.display = "block";

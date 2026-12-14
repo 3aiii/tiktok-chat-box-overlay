@@ -15,7 +15,10 @@
       <h1>Panel</h1>
       <p>ปักหมุดคอมเมนต์ คุม TTS, BRB timer และคิวขอเพลง</p>
     </div>
-    <button type="button" class="btn btn-heading" id="show-summary">แสดงสรุปบน /summary</button>
+    <div class="head-actions">
+      <button type="button" class="btn btn-heading" id="walkers-restore" title="ลงไลฟ์แล้วขึ้นใหม่: เอาแมวของไลฟ์ที่แล้วกลับมาบน /walkers">เรียกแมวไลฟ์ก่อนกลับมา</button>
+      <button type="button" class="btn btn-heading" id="show-summary">แสดงสรุปบน /summary</button>
+    </div>
   </header>
 
   <div class="layout">
@@ -109,6 +112,24 @@
           <button type="button" class="btn" id="timer-resume">เล่นต่อ</button>
           <button type="button" class="btn" id="timer-reset">รีเซ็ต</button>
         </div>
+      </section>
+
+      <!-- ============ Title requests (/music <name>) ============ -->
+      <section class="panel">
+        <div class="panel-head">
+          <h3>รายการขอเพลง <span class="count count-accent" id="title-req-count">0</span></h3>
+          <div class="seg" id="title-req-enabled">
+            <span class="seg-label">รับขอเพลง</span>
+            <button type="button" data-value="on">เปิด</button>
+            <button type="button" data-value="off" class="active">ปิด</button>
+          </div>
+        </div>
+        <div class="title-req-bar">
+          <span id="title-req-status"></span>
+          <button type="button" class="btn btn-sm" id="title-req-clear">ล้างทั้งหมด</button>
+        </div>
+        <div id="title-req-list"></div>
+        <div class="song-col-empty" id="title-req-empty">ยังไม่มีใครขอ — คนดูพิมพ์ <b>/music ชื่อเพลง</b></div>
       </section>
 
       <!-- ============ Song request ============ -->

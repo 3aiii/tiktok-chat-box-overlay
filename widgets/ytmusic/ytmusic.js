@@ -25,7 +25,10 @@ const progressFill = document.getElementById("progress-fill");
 let shownTrackKey = null;
 
 artImg.onerror = () => discEl.classList.add("empty");
-coverImg.onerror = () => coverEl.classList.add("empty");
+coverImg.onerror = () => {
+  coverEl.classList.add("empty");
+  washWithFallback();
+};
 
 // Song progress, extrapolated between the userscript's ~5 s heartbeats.
 // Anchored to the server's receive time, so a state replayed on (re)connect
@@ -119,6 +122,45 @@ document.fonts.ready.then(() => {
   if (marqueeText) layoutTitle();
 });
 
+// Tracks without artwork (or whose artwork fails to load) get a generated
+// sleeve instead: a two-tone gradient picked from the song's own title, so the
+// same song always gets the same colours, with its first letter printed big.
+function hashString(s) {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
+  return h >>> 0;
+}
+
+function firstLetter(text) {
+  const chars = typeof Intl !== "undefined" && Intl.Segmenter
+    ? Array.from(new Intl.Segmenter("th", { granularity: "grapheme" }).segment(text), (g) => g.segment)
+    : Array.from(text);
+  // Thai leading vowels (เ แ โ ใ ไ) say little on their own; use the consonant after.
+  const letter = chars.find((c) => /[\p{L}\p{N}]/u.test(c) && !/^[เ-ไ]$/.test(c));
+  return letter ? letter.toUpperCase() : "♪";
+}
+
+function paintFallbackArt(track) {
+  const h = hashString(`${track.title}\u0000${track.artist}`);
+  const hueA = h % 360;
+  const hueB = (hueA + 35 + ((h >>> 9) % 50)) % 360;
+  const a = `hsl(${hueA} 75% 58%)`;
+  const b = `hsl(${hueB} 70% 30%)`;
+  for (const el of [coverEl, discEl]) {
+    el.style.setProperty("--fallback-a", a);
+    el.style.setProperty("--fallback-b", b);
+  }
+  coverEl.dataset.initial = firstLetter(track.title || track.artist || "");
+  if (!track.artwork) washWithFallback();
+}
+
+// The blurred card wash uses the generated colours when there's no real art.
+function washWithFallback() {
+  const a = coverEl.style.getPropertyValue("--fallback-a");
+  const b = coverEl.style.getPropertyValue("--fallback-b");
+  pillEl.style.setProperty("--art", `linear-gradient(135deg, ${a}, ${b})`);
+}
+
 function render(state) {
   const track = state.active ? state.track : null;
 
@@ -153,10 +195,10 @@ function render(state) {
   } else {
     artImg.removeAttribute("src");
     coverImg.removeAttribute("src");
-    pillEl.style.removeProperty("--art");
     discEl.classList.add("empty");
     coverEl.classList.add("empty");
   }
+  paintFallbackArt(track);
 
   playhead = {
     positionSec: Number(state.positionSec) || 0,

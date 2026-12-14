@@ -56,6 +56,7 @@ html, body {
 }
 #disc img { width: 100%; height: 100%; object-fit: cover; display: block; }
 #disc.empty img { display: none; }
+#disc.empty { background: linear-gradient(135deg, var(--fallback-a, var(--chip-bg)), var(--fallback-b, var(--chip-bg))); }
 #hole {
   position: absolute;
   top: 50%;
@@ -163,14 +164,51 @@ body.card #cover {
 }
 body.card #cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
 body.card #cover.empty img { display: none; }
+/* No artwork: a generated sleeve in the song's own colours (--fallback-a/b and
+   data-initial come from paintFallbackArt in ytmusic.js) with a soft sheen, the
+   title's first letter printed big and a small note in the corner. */
+body.card #cover.empty {
+  background:
+    radial-gradient(circle at 22% 18%, rgba(255, 255, 255, 0.38), transparent 55%),
+    radial-gradient(circle at 100% 100%, rgba(0, 0, 0, 0.35), transparent 60%),
+    linear-gradient(135deg, var(--fallback-a, #3A3F52), var(--fallback-b, #1A1D27));
+}
+body.card #cover.empty::before,
 body.card #cover.empty::after {
-  content: "\266A";
   position: absolute;
+  pointer-events: none;
+}
+body.card #cover.empty::after {
+  content: attr(data-initial);
   inset: 0;
   display: grid;
   place-items: center;
-  font-size: 26px;
-  color: rgba(255, 255, 255, 0.35);
+  padding-bottom: 2px;
+  font-size: 30px;
+  font-weight: 700;
+  line-height: 1;
+  color: rgba(255, 255, 255, 0.95);
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+}
+body.card #cover.empty::before {
+  content: "\266A";
+  right: 5px;
+  bottom: 2px;
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.7);
+  text-shadow: none;
+}
+/* ...and the record's centre label matches it */
+body.card #disc.empty::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 22px;
+  height: 22px;
+  margin: -11px 0 0 -11px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, var(--fallback-a, #3A3F52), var(--fallback-b, #1A1D27));
 }
 body.card #disc {
   position: absolute;

@@ -255,14 +255,18 @@ function platformIcon(platform) {
 }
 
 function addChatLine(nickname, comment, avatarUrl, platform) {
-  const { line, bubble } = buildLine("", "@" + nickname, avatarUrl, platformIcon(platform));
+  // Platform icon hidden for now; swap null back to platformIcon(platform) to show it.
+  // const { line, bubble } = buildLine("", "@" + nickname, avatarUrl, platformIcon(platform));
+  const { line, bubble } = buildLine("", "@" + nickname, avatarUrl, null);
   line.querySelector(".nickname").textContent += " :";
   bubble.innerHTML = `<span class="comment">${escapeHtml(comment)}</span>`;
   pushLine(chatBox, line, MAX_LINES);
 }
 
 function addEmoteLine(nickname, emoteImages, avatarUrl, platform) {
-  const { line, bubble } = buildLine("emote-line", "@" + nickname, avatarUrl, platformIcon(platform));
+  // Platform icon hidden for now; swap null back to platformIcon(platform) to show it.
+  // const { line, bubble } = buildLine("emote-line", "@" + nickname, avatarUrl, platformIcon(platform));
+  const { line, bubble } = buildLine("emote-line", "@" + nickname, avatarUrl, null);
   line.querySelector(".nickname").textContent += " :";
   for (const src of emoteImages) {
     const img = createImg(src, "emote-image");

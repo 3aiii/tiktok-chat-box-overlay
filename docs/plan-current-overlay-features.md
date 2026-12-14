@@ -36,8 +36,7 @@ chat comments aloud in Thai, without paid APIs.
 6. **TTS speed**: playback rate for spoken TTS, same server-held/panel-controlled/WS-synced pattern as
    TTS provider above (`ttsSpeed` in `server.js`, in-memory, resets to 1.5 on restart).
 7. **Member joins**: shown as cards, deliberately never read aloud.
-8. **Config**: `.env` + `dotenv`, no config file beyond that; `MOCK_MODE` for local testing without a live
-   TikTok session.
+8. **Config**: `.env` + `dotenv`, no config file beyond that.
 
 ## Out of scope (explicit non-goals)
 

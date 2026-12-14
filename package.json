@@ -7,8 +7,7 @@
   "scripts": {
     "start": "node server.js",
     "test": "node test-song-requests.js && node test-donations.js && node test-request-guard.js",
-    "trace": "node trace-live-log.js",
-    "seed:gifts": "node seed-mock-gifts.js"
+    "trace": "node trace-live-log.js"
   },
   "dependencies": {
     "canvas-confetti": "^1.9.4",

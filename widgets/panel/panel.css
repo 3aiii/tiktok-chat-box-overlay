@@ -97,10 +97,13 @@
 .count-accent { background: var(--a-100); color: var(--a-700); }
 .count-olive { background: var(--a2-100); color: var(--a2-700); }
 .song-col-empty { font-size: 13px; color: var(--n-700); }
-#song-pending, #song-approved, #filler-list { display: flex; flex-direction: column; gap: 8px; }
+#song-pending, #song-approved, #filler-list, #title-req-list { display: flex; flex-direction: column; gap: 8px; }
 .song-row { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: 16px; background: var(--surface); }
 #song-approved .song-row { background: transparent; border: 1px dashed var(--divider); }
 #filler-list .song-row { flex-direction: row; align-items: center; padding: 6px 6px 6px 14px; border-radius: 999px; }
+.title-req-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 13px; color: var(--n-700); }
+#title-req-status.on { color: var(--a2-700); font-weight: 600; }
+#title-req-list .song-row { flex-direction: row; align-items: center; padding: 8px 8px 8px 14px; }
 .song-row-text { font-size: 13px; line-height: 1.35; min-width: 0; flex: 1; }
 .song-row-title { font-weight: 600; overflow-wrap: anywhere; }
 .song-row-sub { font-size: 12px; color: var(--n-700); }
@@ -109,3 +112,5 @@
 .song-filler-add { display: flex; gap: 8px; }
 .song-filler-add .input { flex: 1; padding: 9px 16px; font-size: 13px; }
 
+
+.head-actions { display: flex; flex-wrap: wrap; gap: 10px; }

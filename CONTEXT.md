@@ -97,8 +97,7 @@ _Avoid_: Stream stats, analytics
 **Gift history**:
 Every TikTok Gift appended to `logs/gifts-YYYY-MM-DD.jsonl` (one file per local day) as it is broadcast,
 read back by `/gifts` through `/api/gift-events` to chart today / yesterday / 7 / 30 days. Unlike
-Session stats summary it survives a server restart, by the streamer's choice (2026-11-14). Mock Gifts
-(`MOCK=1`) go to `logs/mock-gifts/` instead, never the real history. A viewer is identified by TikTok's
+Session stats summary it survives a server restart, by the streamer's choice (2026-11-14). A viewer is identified by TikTok's
 numeric `userId` (stable across @handle changes); older entries without it are matched by @handle, then
 nickname, so one viewer's Gifts aren't split. Setting `GIFT_BACKUP_DIR` copies the files there on
 startup and hourly (meant for a cloud-synced folder).
@@ -129,6 +128,13 @@ and playable in the streamer's region, or the request is refused rather than que
 reaches the stream's audio on its own -- the streamer approves each one first, though their own are
 approved the moment they're made.
 _Avoid_: Song, track, YouTube link, DJ request
+
+**Title request**:
+A `/music` Comment that names a song instead of linking one (`/music ลาลาลอย`). Nothing is looked up or
+played: it only lands on a list in the Panel of who asked for what, for the streamer to act on by hand.
+Has its own on/off switch in the Panel, separate from Song requests and off at startup; while off, a
+`/music <name>` is just a Comment. The list dies with the server like the rest of song state.
+_Avoid_: Song wish, wishlist
 
 **Filler song**:
 A Song request made by the streamer and marked to replay, so it fills the air whenever the queue of

@@ -109,6 +109,7 @@ const COMMANDS = {
   },
   unpin: () => ({ type: 'unpin' }),
   'show-summary': () => ({ type: 'show-summary' }),
+  'walkers-restore': () => ({ type: 'walkers-restore' }),
 
   'timer-start': (m) => {
     const durationMs = Number(m.durationMs);
@@ -129,6 +130,9 @@ const COMMANDS = {
   'song-ended': (m) => (id(m.id) ? { type: 'song-ended', id: m.id } : null),
   'song-error': (m) => (id(m.id) ? { type: 'song-error', id: m.id } : null),
   'filler-add': (m) => (typeof m.link === 'string' && m.link.length <= 500 ? { type: 'filler-add', link: m.link } : null),
+  'set-song-title-enabled': (m) => ({ type: 'set-song-title-enabled', enabled: m.enabled === true }),
+  'song-title-remove': (m) => (id(m.id) ? { type: 'song-title-remove', id: m.id } : null),
+  'song-title-clear': () => ({ type: 'song-title-clear' }),
   'filler-remove': (m) => (id(m.id) ? { type: 'filler-remove', id: m.id } : null),
 
   'set-tts-provider': (m) => (m.provider === 'local' || m.provider === 'google' ? { type: 'set-tts-provider', provider: m.provider } : null),

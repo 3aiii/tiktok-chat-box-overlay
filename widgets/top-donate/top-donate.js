@@ -156,7 +156,7 @@ if (params.get("demo") === "1") {
   // EasyDonate finds it, so the board refreshes then instead of waiting for
   // the next tick. Connecting (and reconnecting after a server restart) loads
   // it too. The timer is only a safety net -- and what picks up hand edits to
-  // extra-donors.json, or new donors in MOCK mode, where nothing is announced.
+  // extra-donors.json.
   connectWS(
     (data) => {
       if (data.type === "donation") refresh();

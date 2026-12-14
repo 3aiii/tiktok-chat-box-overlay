@@ -106,8 +106,8 @@ function createDonations({ apiKey, baseUrl, fetchJson, onDonation = () => {}, re
   }
 
   // Every SUCCESS donation, newest first. Waits for the first walk; after
-  // that it answers from memory. `maxAgeMs` is for when nothing is polling
-  // (MOCK mode): a stale store is refreshed in the background.
+  // that it answers from memory. `maxAgeMs` is for when nothing is polling:
+  // a stale store is refreshed in the background.
   async function all({ maxAgeMs = Infinity } = {}) {
     if (!loadedAt) {
       await refresh();

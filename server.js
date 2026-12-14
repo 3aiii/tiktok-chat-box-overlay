@@ -13,7 +13,6 @@ const { createRequestGuard, cleanCommand } = require('./request-guard');
 const TIKTOK_USERNAME = process.env.TIKTOK_USERNAME || 'your_tiktok_username';
 const WS_PORT = process.env.WS_PORT || 8081;
 const HTTP_PORT = process.env.HTTP_PORT || 8080;
-const MOCK_MODE = process.env.MOCK === '1';
 // The address both servers listen on. 127.0.0.1 keeps them to this PC; set
 // BIND_HOST=0.0.0.0 only to open the Panel from another device on the LAN --
 // then anyone on that network can use it too (see request-guard.js).
@@ -41,18 +40,17 @@ let ttsSpeed = 1.5;
 // queueing every line.
 let ttsReadChance = 1;
 
-// Whether the server currently has a live TikTok room connection (real mode)
-// or is generating fake events (mock mode, always "connected"). Distinct from
+// Whether the server currently has a live TikTok room connection. Distinct from
 // a browser's own WebSocket link to this server -- that can be open while
 // TikTok itself is offline, which is exactly the case this flag exists to
 // surface on the control room's LIVE badge.
-let tiktokLiveConnected = MOCK_MODE;
+let tiktokLiveConnected = false;
 
 // The TikTok room of the live we're reading (each go-live gets a new one;
 // reconnecting mid-live keeps it). Stamped on every Gift history entry, so
 // "this live" survives a server restart -- /walkers crowns the top gifter of
 // the current room.
-let currentRoomId = MOCK_MODE ? 'mock' : '';
+let currentRoomId = '';
 
 // How many consecutive times connectToTikTok has failed since the last
 // success; surfaced in tiktokConnectionPayload's detail so the control
@@ -77,15 +75,10 @@ function tiktokConnectionPayload(detailOverride) {
 const YOUTUBE_CHANNEL = (process.env.YOUTUBE_CHANNEL || '').trim();
 const YOUTUBE_VIDEO_ID = (process.env.YOUTUBE_VIDEO_ID || '').trim();
 const YOUTUBE_ENABLED = Boolean(YOUTUBE_CHANNEL || YOUTUBE_VIDEO_ID);
-// MOCK_CHAT fakes YouTube chat too (see the mock block below), so the panel
-// shows a "connected" YouTube badge for it instead of a real connection.
-const YOUTUBE_MOCKED = MOCK_MODE && process.env.MOCK_CHAT === '1' && !YOUTUBE_ENABLED;
-let youtubeState = YOUTUBE_MOCKED
-  ? { connected: true, detail: 'MOCK: แชท YouTube ปลอม' }
-  : { connected: false, detail: 'กำลังเชื่อมต่อ YouTube…' };
+let youtubeState = { connected: false, detail: 'กำลังเชื่อมต่อ YouTube…' };
 
 function youtubeConnectionPayload() {
-  return { type: 'youtube-connection-state', enabled: YOUTUBE_ENABLED || YOUTUBE_MOCKED, ...youtubeState };
+  return { type: 'youtube-connection-state', enabled: YOUTUBE_ENABLED, ...youtubeState };
 }
 
 // Proxies Google Translate's TTS endpoint so the chat widget can fetch audio
@@ -287,7 +280,7 @@ const stats = {
   gifters: new Map(),
 };
 
-// Called from emitLiveEvent() so every chat/gift/member path -- mock and real
+// Called from emitLiveEvent() so every chat/gift/member path
 // alike -- updates the same counters without each call site remembering to.
 function trackStats(message) {
   if (message.type === 'chat' || message.type === 'emote') {
@@ -596,6 +589,38 @@ async function addFillerSong(link) {
   return { ok: true };
 }
 
+// Title requests: "/music <song name>" with no YouTube link. Nothing is looked
+// up or played -- the panel just lists who asked for what, so the streamer can
+// pick songs out by hand. In-memory and capped, like the rest of song state.
+// Off until the streamer opens it from the panel, same as Song requests.
+const TITLE_REQUEST_LIMIT = 200;
+const titleRequests = [];
+let titleRequestsEnabled = false;
+
+function titleRequestsPayload() {
+  return { type: 'song-title-state', enabled: titleRequestsEnabled, requests: titleRequests };
+}
+
+function handleTitleRequestComment(message) {
+  if (!titleRequestsEnabled) return;
+  const text = message.comment || '';
+  if (!SONG_COMMAND.test(text) || extractVideoId(text)) return;
+  const title = text.replace(SONG_COMMAND, '').trim().slice(0, 200);
+  if (!title) return;
+
+  titleRequests.unshift({
+    id: nextSongId(),
+    user: message.user,
+    nickname: message.nickname,
+    platform: message.platform,
+    title,
+    requestedAt: Date.now(),
+  });
+  titleRequests.length = Math.min(titleRequests.length, TITLE_REQUEST_LIMIT);
+  console.log(`[song] title request "${title}" from ${message.nickname}`);
+  broadcast(titleRequestsPayload());
+}
+
 // EasyDonate donations (see donations.js): walked once, then kept up to date
 // in memory from the first page of the history. Proxied through here (not
 // called from the browser) so the API key never ships to the client.
@@ -605,12 +630,7 @@ async function addFillerSong(link) {
 // dashboard "count" setting (5 by default) and keys them by exact name, so
 // "Skyfall" and "skyfall" split and anyone past rank 5 is lost. Having every
 // donation lets withExtraEntry merge them by name/alias.
-//
-// Polling is off in MOCK mode -- no `donation` events for /walkers there --
-// so the leaderboard, which still shows real donors when a key is set,
-// refreshes itself on request instead.
-const DONATION_POLLING = Boolean(EASYDONATE_API_KEY) && !MOCK_MODE;
-const DONATIONS_UNPOLLED_MAX_AGE_MS = 15000;
+const DONATION_POLLING = Boolean(EASYDONATE_API_KEY);
 
 const donations = createDonations({
   apiKey: EASYDONATE_API_KEY,
@@ -634,7 +654,7 @@ async function handleLeaderboard(req, res) {
   }
 
   try {
-    const list = await donations.all({ maxAgeMs: DONATION_POLLING ? Infinity : DONATIONS_UNPOLLED_MAX_AGE_MS });
+    const list = await donations.all();
     sendJson(res, 200, { leaderboard: withExtraEntry(list), mock: false });
   } catch (err) {
     console.error('EasyDonate leaderboard error:', err.message);
@@ -931,10 +951,8 @@ console.log(`WebSocket server listening on ws://localhost:${WS_PORT}`);
 // Gift history: every Gift appended to logs/gifts-YYYY-MM-DD.jsonl (local
 // date), unlike the in-memory session `stats`, so /gifts can show today /
 // yesterday / 7 / 30 days and survives a server restart. One file per day
-// keeps a range read to the handful of files it actually covers. MOCK=1 uses
-// its own folder (seeded by `npm run seed:gifts`) so fake Gifts never mix
-// into the real history.
-const GIFT_LOG_DIR = path.join(__dirname, 'logs', MOCK_MODE ? 'mock-gifts' : '');
+// keeps a range read to the handful of files it actually covers.
+const GIFT_LOG_DIR = path.join(__dirname, 'logs');
 fs.mkdirSync(GIFT_LOG_DIR, { recursive: true });
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -1013,7 +1031,7 @@ async function handleGiftEvents(reqUrl, res) {
 // folder that syncs itself) gets a copy of every gifts-*.jsonl, so the
 // history survives a dead disk or a deleted logs/ folder. Copies on startup
 // and hourly, and only files that changed since the last copy. Off when
-// unset, and never in MOCK mode -- mock Gifts aren't worth keeping.
+// unset.
 const GIFT_BACKUP_DIR = (process.env.GIFT_BACKUP_DIR || '').trim();
 const GIFT_BACKUP_INTERVAL_MS = 60 * 60 * 1000;
 
@@ -1038,7 +1056,7 @@ async function backupGiftHistory() {
   }
 }
 
-if (GIFT_BACKUP_DIR && !MOCK_MODE) {
+if (GIFT_BACKUP_DIR) {
   backupGiftHistory();
   setInterval(backupGiftHistory, GIFT_BACKUP_INTERVAL_MS);
 }
@@ -1090,8 +1108,8 @@ function broadcast(payload) {
 const LOGGED_EVENT_TYPES = new Set(['chat', 'emote', 'gift']);
 let nextLogId = 1;
 
-// Something a viewer did (chat, emote, gift, member join, follow), from TikTok,
-// YouTube or mock alike. Counts it, records Gifts, then sends it out. State
+// Something a viewer did (chat, emote, gift, member join, follow), from TikTok
+// or YouTube. Counts it, records Gifts, then sends it out. State
 // syncs (timer, songs, TTS settings) skip this and call broadcast() directly.
 function emitLiveEvent(event) {
   trackStats(event);
@@ -1153,6 +1171,7 @@ const STATE_PAYLOADS = [
   tiktokConnectionPayload,
   youtubeConnectionPayload,
   songStatePayload,
+  titleRequestsPayload,
   ytMusicStatePayload,
 ];
 
@@ -1195,7 +1214,7 @@ function handleCommand(ws, clientId, message) {
     // logged only, never rebroadcast.
     const { type, ...report } = message;
     liveLog('overlay', { clientId, ...report });
-  } else if (message.type === 'pin' || message.type === 'unpin') {
+  } else if (message.type === 'pin' || message.type === 'unpin' || message.type === 'walkers-restore') {
     broadcast(message);
   } else if (message.type === 'show-summary') {
     broadcast(buildSummaryPayload());
@@ -1286,6 +1305,17 @@ function handleCommand(ws, clientId, message) {
         ws.send(JSON.stringify({ type: 'filler-add-failed', reason: result.reason }));
       }
     });
+  } else if (message.type === 'set-song-title-enabled') {
+    titleRequestsEnabled = message.enabled;
+    broadcast(titleRequestsPayload());
+  } else if (message.type === 'song-title-remove') {
+    const index = titleRequests.findIndex((r) => r.id === message.id);
+    if (index === -1) return;
+    titleRequests.splice(index, 1);
+    broadcast(titleRequestsPayload());
+  } else if (message.type === 'song-title-clear') {
+    titleRequests.length = 0;
+    broadcast(titleRequestsPayload());
   } else if (message.type === 'filler-remove') {
     const next = fillerSongs.filter((f) => f.id !== message.id);
     if (next.length === fillerSongs.length) return;
@@ -1326,6 +1356,7 @@ function handleIncomingComment(message) {
   // the chat overlay not to read the link aloud.
   emitLiveEvent({ ...message, isSongRequest: SONG_COMMAND.test(message.comment || '') });
   handleSongRequestComment(message.user, message.nickname, message.comment);
+  handleTitleRequestComment(message);
 }
 
 if (YOUTUBE_ENABLED) {
@@ -1342,317 +1373,198 @@ if (YOUTUBE_ENABLED) {
   });
 }
 
-if (MOCK_MODE) {
-  console.log(`MOCK mode: generating fake follows${process.env.MOCK_CHAT === '1' ? ' and chat traffic' : ''} instead of connecting to TikTok.`);
+const tiktokConnection = new TikTokLiveConnection(TIKTOK_USERNAME, {});
 
-  const mockUsers = [
-    'nampeung_99', 'kai_gamer', 'pim.streamfan', 'tanawat_th', 'user_888', 'น้องแมว ม.4/3',
-    // Emoji nicknames: plain, ZWJ sequence, flag, skin tone, variation selector.
-    '🐱น้องแมว🐱', '👨‍👩‍👧 family', '🇹🇭 thai', '👍🏽ok', '❤️ใจ',
-  ];
-  const mockComments = [
-    'สวัสดีค่า มาดูตั้งแต่ต้นเลย',
-    '5555 ตลกมาก',
-    'ไลฟ์วันนี้กี่โมงจบ',
-    'เก่งมากกก',
-    'ทำไมเสียงเบาจัง',
-    'ขอลิงก์หน่อย',
-    'อยู่มาดูตลอดเลยค่ะ',
-    'พี่ครับ ฿.฿.฿.฿.฿.฿. ตุก จะจะ ตุก จี๊ ๆ ๆ ตุก จะ จะ ตุก จี๊ ๆ ๆ ตุก จะจะ ตุก จี๊ ๆ ๆ ตุก จะจะเตร',
-    '5555555555',
-    'สวัสดี สวัสดี สวัสดี',
-    'ฮ่าๆๆๆๆๆๆๆๆๆๆๆๆๆๆ',
-    'เก่งมาก เก่งมาก เก่งมาก เก่งมาก',
-    'จัดไป จัดไป จัดไป จัดไป จัดไป',
-    'เก่งมากกกกกกก',
-    'เก เก  เก เก เก เก เก เก เก เก เก เก เก',
-    'ดี ก ก ก   กก ก ก  ก     ก  ปแผ ๔๑+ ๔+๒ ๔๑๒๓๑+๒๑+๒๑+๔ +ูู๑๒ ฿',
-    'เล่นเก',
-  ];
-
-  const randomItem = (list) => list[Math.floor(Math.random() * list.length)];
-  const mockAvatar = (nickname) => `https://i.pravatar.cc/150?u=${encodeURIComponent(nickname)}`;
-  const mockViewer = (nickname) => ({ platform: 'tiktok', user: nickname, nickname, avatarUrl: mockAvatar(nickname) });
-
-  const mockGifts = [
-    { name: 'Rose', diamonds: 1, image: 'https://p16-webcast.tiktokcdn.com/img/maliva/webcast-va/968820bc85e274713c795a6aef3f7c67~tplv-obj.png' },
-    { name: 'Ice Cream Cone', diamonds: 1, image: '' },
-    { name: 'Glow Stick', diamonds: 1, image: '' },
-    { name: 'Finger Heart', diamonds: 5, image: '' },
-    { name: 'Doughnut', diamonds: 30, image: '' },
-  ];
-
-  // Chat-overlay traffic (chat, song requests, stickers, gifts, joins) is
-  // opt-in with MOCK_CHAT=1 so plain MOCK=1 only fires follow alerts. Chat goes
-  // through handleIncomingComment like the real thing, profanity filter included.
-  if (process.env.MOCK_CHAT === '1') {
-    setInterval(() => {
-      handleIncomingComment({ type: 'chat', ...mockViewer(randomItem(mockUsers)), comment: randomItem(mockComments) });
-    }, 2500);
-
-    // YouTube chat, shaped like youtube-chat.js's messages (yt:-prefixed user,
-    // handle without "@").
-    const mockYoutubeUsers = ['Somchai_TH', 'lofi_listener', 'มะม่วงหวาน', 'GamerBoy99', 'น้องหมี 🐻'];
-    const mockYoutubeComments = [
-      'มาจาก YouTube ครับ 👋',
-      'ดูจากยูทูปอยู่ ภาพชัดมาก',
-      'hello from YouTube!',
-      'ขอเพลงด้วยครับ',
-      'ไลฟ์ทุกวันเลยไหมคะ',
-      '555555 ฮามาก',
-      'ควย', // dropped by the profanity filter -- never reaches the overlay
-    ];
-    setInterval(() => {
-      const nickname = randomItem(mockYoutubeUsers);
-      handleIncomingComment({
-        type: 'chat',
-        platform: 'youtube',
-        user: `yt:${nickname}`,
-        nickname,
-        avatarUrl: mockAvatar('yt-' + nickname),
-        comment: randomItem(mockYoutubeComments),
-      });
-    }, 3700);
-
-    // Song requests get their own stream rather than being sprinkled into
-    // mockComments, and are cycled instead of randomised, so a short session
-    // exercises every refusal path (too long, live stream, missing video,
-    // duplicate) instead of depending on luck. All ids are real videos.
-    const mockSongLinks = [
-      'https://www.youtube.com/watch?v=dQw4w9WgXcQ', // ok
-      'https://youtu.be/9bZkp7q19f0', // ok -- short link form
-      'https://www.youtube.com/watch?v=kJQP7kiw5Fk', // ok
-      'https://www.youtube.com/watch?v=dQw4w9WgXcQ', // refused: already requested
-      'https://www.youtube.com/watch?v=jfKfPfyJRdk', // refused: 1407-day live archive
-      'https://www.youtube.com/watch?v=JGwWNGJdvx8', // ok
-      'https://www.youtube.com/watch?v=4xDzrJKXOOY', // refused: in-progress live stream
-      'https://www.youtube.com/watch?v=fJ9rUzIMcZQ', // ok
-      'https://www.youtube.com/watch?v=zzzzzzzzzzz', // refused: no such video
-      'https://www.youtube.com/watch?v=OPf0YbXqDm0', // ok
-      'https://www.youtube.com/shorts/60ItHLz5WEA', // ok -- shorts form
-      'https://www.youtube.com/watch?v=RgKAFK5djSk', // ok
-      'https://www.youtube.com/watch?v=CevxZvSJLk8', // ok
-      'https://www.youtube.com/watch?v=hT_nvWreIhg', // ok
-    ];
-
-    let mockSongIndex = 0;
-    setInterval(() => {
-      const nickname = mockUsers[mockSongIndex % mockUsers.length];
-      const link = mockSongLinks[mockSongIndex % mockSongLinks.length];
-      mockSongIndex += 1;
-      handleIncomingComment({ type: 'chat', ...mockViewer(nickname), comment: `/music ${link}` });
-    }, 9000);
-
-    setInterval(() => {
-      const viewer = mockViewer(randomItem(mockUsers));
-      console.log(`[MOCK] ${viewer.nickname} sent a sticker`);
-      emitLiveEvent({ type: 'emote', ...viewer, emoteImages: [mockAvatar('sticker-' + Math.floor(Math.random() * 5))] });
-    }, 11000);
-
-    setInterval(() => {
-      const gift = randomItem(mockGifts);
-      const repeatCount = Math.floor(Math.random() * 5) + 1;
-      const viewer = mockViewer(randomItem(mockUsers));
-      console.log(`[MOCK] ${viewer.nickname} sent ${gift.name} x${repeatCount}`);
-      emitLiveEvent({
-        type: 'gift',
-        ...viewer,
-        giftName: gift.name,
-        giftImage: gift.image,
-        repeatCount,
-        diamondCount: gift.diamonds * repeatCount,
-      });
-    }, 8000);
-
-    setInterval(() => {
-      const viewer = mockViewer(randomItem(mockUsers));
-      console.log(`[MOCK] ${viewer.nickname} joined`);
-      emitLiveEvent({ type: 'member', ...viewer });
-    }, 5000);
-  }
-
-  // /follow alerts once per user per session, so reusing the nickname as the
-  // user id would stop the alerts after every mock name had followed once.
-  let mockFollowSeq = 0;
-  setInterval(() => {
-    mockFollowSeq += 1;
-    const viewer = { ...mockViewer(randomItem(mockUsers)), user: `mock-follow-${mockFollowSeq}` };
-    console.log(`[MOCK] ${viewer.nickname} followed`);
-    emitLiveEvent({ type: 'follow', ...viewer });
-  }, 15000);
-} else {
-  const tiktokConnection = new TikTokLiveConnection(TIKTOK_USERNAME, {});
-
-  function connectToTikTok() {
-    tiktokConnection.connect()
-      .then((state) => {
-        console.log(`Connected to TikTok live room ${state.roomId} (@${TIKTOK_USERNAME})`);
-        liveLog('tiktok-state', { event: 'connected', roomId: state.roomId, username: TIKTOK_USERNAME });
-        tiktokLiveConnected = true;
-        tiktokReconnectAttempt = 0;
-        currentRoomId = String(state.roomId || '');
-        broadcast(tiktokConnectionPayload());
-      })
-      .catch((err) => {
-        console.error('Failed to connect to TikTok live:', err.message);
-        liveLog('tiktok-state', { event: 'connect-failed', error: err.message });
-        console.error('Retrying in 10s... (make sure the account is live and the username is correct)');
-        tiktokLiveConnected = false;
-        tiktokReconnectAttempt++;
-        broadcast(tiktokConnectionPayload());
-        setTimeout(connectToTikTok, 10000);
-      });
-  }
-  connectToTikTok();
-
-  // The viewer's @handle. tiktok-live-connector 2.x decodes with the v3
-  // proto, where it's `displayId`; `uniqueId` was the v2 name and is now
-  // always undefined -- which merged every gifter into one Gift history entry.
-  const tiktokHandle = (user) => user?.displayId || user?.uniqueId || '';
-
-  // TikTok's numeric account id. Unlike the @handle it never changes, so Gift
-  // history keys a viewer on it. "0" is what an unset int64 decodes to.
-  const tiktokUserId = (user) => {
-    const id = String(user?.id || '');
-    return id === '0' ? '' : id;
-  };
-
-  // The viewer fields every TikTok event carries, in our message shape.
-  const tiktokViewer = (data) => ({
-    platform: 'tiktok',
-    userId: tiktokUserId(data.user),
-    user: tiktokHandle(data.user),
-    nickname: data.user?.nickname,
-    avatarUrl: data.user?.avatarThumb?.urlList?.[0] || '',
-  });
-
-  tiktokConnection.on(WebcastEvent.CHAT, (data) => {
-    // Wrapped in try/catch so a malformed event (unexpected field shape from
-    // TikTok) logs and moves on instead of silently dropping the comment with
-    // no trace -- this is the only place a "comment never showed up" report
-    // could originate from on our side.
-    try {
-      handleIncomingComment({ type: 'chat', ...tiktokViewer(data), comment: data.content });
-    } catch (err) {
-      liveLog('error', { where: 'chat-handler', user: tiktokHandle(data?.user), content: data?.content, error: err.message });
-      console.error('[chat] CHAT handler threw for raw event', {
-        handle: tiktokHandle(data?.user),
-        nickname: data?.user?.nickname,
-        content: data?.content,
-        error: err.stack || err.message,
-      });
-    }
-  });
-
-  tiktokConnection.on(WebcastEvent.GIFT, (data) => {
-    // Streakable gifts (gift.type === 1) re-fire on every tap while the
-    // sender holds the button, with a rising repeatCount. Only broadcast
-    // once the streak actually ends (repeatEnd === 1) so we announce the
-    // final combo instead of spamming one line per tap.
-    if (data.gift?.type === 1 && data.repeatEnd !== 1) return;
-
-    const message = {
-      type: 'gift',
-      ...tiktokViewer(data),
-      giftName: data.gift?.name || 'ของขวัญ',
-      giftImage: data.gift?.image?.urlList?.[0] || '',
-      repeatCount: data.repeatCount || 1,
-      diamondCount: (data.gift?.diamondCount || 0) * (data.repeatCount || 1),
-    };
-    console.log(`${message.nickname} sent ${message.giftName} x${message.repeatCount}`);
-    emitLiveEvent(message);
-  });
-
-  tiktokConnection.on(WebcastEvent.MEMBER, (data) => {
-    const message = { type: 'member', ...tiktokViewer(data) };
-    if (!message.nickname) return;
-    console.log(`${message.nickname} joined`);
-    emitLiveEvent(message);
-  });
-
-  tiktokConnection.on(WebcastEvent.FOLLOW, (data) => {
-    const message = { type: 'follow', ...tiktokViewer(data) };
-    if (!message.nickname) return;
-    console.log(`${message.nickname} followed`);
-    emitLiveEvent(message);
-  });
-
-  // Without an ERROR listener the connector swallows these silently -- and a
-  // websocket frame that fails to decode takes every comment in it down with it.
-  tiktokConnection.on(ControlEvent.ERROR, ({ info, exception }) => {
-    // Connect failures are already logged by connectToTikTok's retry path.
-    if (info === 'Error while connecting') return;
-    console.error('[tiktok] connector error:', info, exception?.stack || exception);
-    liveLog('error', { where: 'connector', info, error: exception?.message || String(exception) });
-  });
-
-  // A single message that fails protobuf decoding is skipped by the connector
-  // with no event at all, so a viewer whose comments trip it just never shows
-  // up. Log those here so a "their chat never appeared" report has a trace.
-  // Methods the connector has no proto schema for are dropped the same way
-  // (no decodedData, no decodeError). If TikTok moves comments to a new
-  // message type, this is the only place it shows up. Logged once per method.
-  const unknownMethodsSeen = new Set();
-  // High-volume types with nothing a viewer typed; left out of the raw log so
-  // the comments aren't buried under thousands of likes and viewer counts.
-  const NOISY_RAW_METHODS = new Set(['WebcastLikeMessage', 'WebcastRoomUserSeqMessage', 'WebcastMemberMessage']);
-  tiktokConnection.on(ControlEvent.WEBSOCKET_CONNECTED, (wsClient) => {
-    wsClient.on('protoMessageFetchResult', (result) => {
-      for (const m of result.messages || []) {
-        if (m.decodeError) {
-          console.error(`[tiktok] failed to decode ${m.method}:`, m.decodeError.message);
-          liveLog('tiktok-raw', { method: m.method, decodeError: m.decodeError.message });
-        } else if (!m.decodedData) {
-          if (!unknownMethodsSeen.has(m.method)) {
-            unknownMethodsSeen.add(m.method);
-            console.warn(`[tiktok] unknown message type ${m.method} (no schema, dropped by connector)`);
-          }
-          liveLog('tiktok-raw', { method: m.method, unknown: true });
-        } else if (!NOISY_RAW_METHODS.has(m.method)) {
-          const d = m.decodedData.data || {};
-          liveLog('tiktok-raw', {
-            method: m.method,
-            msgId: d.common?.msgId,
-            user: tiktokHandle(d.user),
-            nickname: d.user?.nickname,
-            content: d.content,
-          });
-        }
+function connectToTikTok() {
+  // The connector caches the room id from its first connect and reuses it on
+  // every reconnect, so once a stream ends it keeps rejoining the dead room
+  // (it even "connects" to it) and the next live never shows up. Look the
+  // room up fresh each time, and drop the old room's message cursor with it.
+  // Started before going live, the lookup hands back the last (ended) room,
+  // which TikTok still lets us join -- so only connect to a room that is live
+  // (status 2) and keep retrying until the new one appears.
+  let roomId;
+  tiktokConnection.fetchRoomId()
+    .then((id) => {
+      roomId = id;
+      return tiktokConnection.fetchRoomInfo(roomId);
+    })
+    .then((info) => {
+      const status = (info?.data || info)?.status;
+      if (status !== 2) throw new Error(`room ${roomId} is not live (status ${status}) -- not live yet?`);
+      if (String(roomId) !== currentRoomId) {
+        delete tiktokConnection.clientParams.cursor;
+        delete tiktokConnection.clientParams.internal_ext;
       }
+      return tiktokConnection.connect(roomId);
+    })
+    .then((state) => {
+      console.log(`Connected to TikTok live room ${state.roomId} (@${TIKTOK_USERNAME})`);
+      liveLog('tiktok-state', { event: 'connected', roomId: state.roomId, username: TIKTOK_USERNAME });
+      tiktokLiveConnected = true;
+      tiktokReconnectAttempt = 0;
+      currentRoomId = String(state.roomId || '');
+      broadcast(tiktokConnectionPayload());
+    })
+    .catch((err) => {
+      console.error('Failed to connect to TikTok live:', err.message);
+      liveLog('tiktok-state', { event: 'connect-failed', error: err.message });
+      console.error('Retrying in 10s... (make sure the account is live and the username is correct)');
+      tiktokLiveConnected = false;
+      tiktokReconnectAttempt++;
+      broadcast(tiktokConnectionPayload());
+      setTimeout(connectToTikTok, 10000);
     });
-  });
+}
+connectToTikTok();
 
-  // Sticker/emote comments (subscriber stickers) arrive as their own event,
-  // not CHAT, and carry only images -- no text.
-  tiktokConnection.on(WebcastEvent.EMOTE, (data) => {
-    try {
-      const message = {
-        type: 'emote',
-        ...tiktokViewer(data),
-        emoteImages: (data.emoteList || [])
-          .map((emote) => emote?.image?.urlList?.[0])
-          .filter(Boolean),
-      };
-      console.log(`[emote] ${message.nickname}: ${message.emoteImages.length} sticker(s)`);
-      if (message.emoteImages.length) emitLiveEvent(message);
-    } catch (err) {
-      liveLog('error', { where: 'emote-handler', user: tiktokHandle(data?.user), error: err.message });
-      console.error('[emote] EMOTE handler threw', {
-        handle: tiktokHandle(data?.user),
-        error: err.stack || err.message,
-      });
+// The viewer's @handle. tiktok-live-connector 2.x decodes with the v3
+// proto, where it's `displayId`; `uniqueId` was the v2 name and is now
+// always undefined -- which merged every gifter into one Gift history entry.
+const tiktokHandle = (user) => user?.displayId || user?.uniqueId || '';
+
+// TikTok's numeric account id. Unlike the @handle it never changes, so Gift
+// history keys a viewer on it. "0" is what an unset int64 decodes to.
+const tiktokUserId = (user) => {
+  const id = String(user?.id || '');
+  return id === '0' ? '' : id;
+};
+
+// The viewer fields every TikTok event carries, in our message shape.
+const tiktokViewer = (data) => ({
+  platform: 'tiktok',
+  userId: tiktokUserId(data.user),
+  user: tiktokHandle(data.user),
+  nickname: data.user?.nickname,
+  avatarUrl: data.user?.avatarThumb?.urlList?.[0] || '',
+});
+
+tiktokConnection.on(WebcastEvent.CHAT, (data) => {
+  // Wrapped in try/catch so a malformed event (unexpected field shape from
+  // TikTok) logs and moves on instead of silently dropping the comment with
+  // no trace -- this is the only place a "comment never showed up" report
+  // could originate from on our side.
+  try {
+    handleIncomingComment({ type: 'chat', ...tiktokViewer(data), comment: data.content });
+  } catch (err) {
+    liveLog('error', { where: 'chat-handler', user: tiktokHandle(data?.user), content: data?.content, error: err.message });
+    console.error('[chat] CHAT handler threw for raw event', {
+      handle: tiktokHandle(data?.user),
+      nickname: data?.user?.nickname,
+      content: data?.content,
+      error: err.stack || err.message,
+    });
+  }
+});
+
+tiktokConnection.on(WebcastEvent.GIFT, (data) => {
+  // Streakable gifts (gift.type === 1) re-fire on every tap while the
+  // sender holds the button, with a rising repeatCount. Only broadcast
+  // once the streak actually ends (repeatEnd === 1) so we announce the
+  // final combo instead of spamming one line per tap.
+  if (data.gift?.type === 1 && data.repeatEnd !== 1) return;
+
+  const message = {
+    type: 'gift',
+    ...tiktokViewer(data),
+    giftName: data.gift?.name || 'ของขวัญ',
+    giftImage: data.gift?.image?.urlList?.[0] || '',
+    repeatCount: data.repeatCount || 1,
+    diamondCount: (data.gift?.diamondCount || 0) * (data.repeatCount || 1),
+  };
+  console.log(`${message.nickname} sent ${message.giftName} x${message.repeatCount}`);
+  emitLiveEvent(message);
+});
+
+tiktokConnection.on(WebcastEvent.MEMBER, (data) => {
+  const message = { type: 'member', ...tiktokViewer(data) };
+  if (!message.nickname) return;
+  console.log(`${message.nickname} joined`);
+  emitLiveEvent(message);
+});
+
+tiktokConnection.on(WebcastEvent.FOLLOW, (data) => {
+  const message = { type: 'follow', ...tiktokViewer(data) };
+  if (!message.nickname) return;
+  console.log(`${message.nickname} followed`);
+  emitLiveEvent(message);
+});
+
+// Without an ERROR listener the connector swallows these silently -- and a
+// websocket frame that fails to decode takes every comment in it down with it.
+tiktokConnection.on(ControlEvent.ERROR, ({ info, exception }) => {
+  // Connect failures are already logged by connectToTikTok's retry path.
+  if (info === 'Error while connecting') return;
+  console.error('[tiktok] connector error:', info, exception?.stack || exception);
+  liveLog('error', { where: 'connector', info, error: exception?.message || String(exception) });
+});
+
+// A single message that fails protobuf decoding is skipped by the connector
+// with no event at all, so a viewer whose comments trip it just never shows
+// up. Log those here so a "their chat never appeared" report has a trace.
+// Methods the connector has no proto schema for are dropped the same way
+// (no decodedData, no decodeError). If TikTok moves comments to a new
+// message type, this is the only place it shows up. Logged once per method.
+const unknownMethodsSeen = new Set();
+// High-volume types with nothing a viewer typed; left out of the raw log so
+// the comments aren't buried under thousands of likes and viewer counts.
+const NOISY_RAW_METHODS = new Set(['WebcastLikeMessage', 'WebcastRoomUserSeqMessage', 'WebcastMemberMessage']);
+tiktokConnection.on(ControlEvent.WEBSOCKET_CONNECTED, (wsClient) => {
+  wsClient.on('protoMessageFetchResult', (result) => {
+    for (const m of result.messages || []) {
+      if (m.decodeError) {
+        console.error(`[tiktok] failed to decode ${m.method}:`, m.decodeError.message);
+        liveLog('tiktok-raw', { method: m.method, decodeError: m.decodeError.message });
+      } else if (!m.decodedData) {
+        if (!unknownMethodsSeen.has(m.method)) {
+          unknownMethodsSeen.add(m.method);
+          console.warn(`[tiktok] unknown message type ${m.method} (no schema, dropped by connector)`);
+        }
+        liveLog('tiktok-raw', { method: m.method, unknown: true });
+      } else if (!NOISY_RAW_METHODS.has(m.method)) {
+        const d = m.decodedData.data || {};
+        liveLog('tiktok-raw', {
+          method: m.method,
+          msgId: d.common?.msgId,
+          user: tiktokHandle(d.user),
+          nickname: d.user?.nickname,
+          content: d.content,
+        });
+      }
     }
   });
+});
 
-  // DISCONNECTED lives on ControlEvent; WebcastEvent.DISCONNECTED is undefined.
-  tiktokConnection.on(ControlEvent.DISCONNECTED, () => {
-    console.log('Disconnected from TikTok live. Retrying...');
-    liveLog('tiktok-state', { event: 'disconnected' });
-    tiktokLiveConnected = false;
-    broadcast(tiktokConnectionPayload('หลุดจากไลฟ์ กำลังเชื่อมต่อใหม่...'));
-    setTimeout(connectToTikTok, 5000);
-  });
-}
+// Sticker/emote comments (subscriber stickers) arrive as their own event,
+// not CHAT, and carry only images -- no text.
+tiktokConnection.on(WebcastEvent.EMOTE, (data) => {
+  try {
+    const message = {
+      type: 'emote',
+      ...tiktokViewer(data),
+      emoteImages: (data.emoteList || [])
+        .map((emote) => emote?.image?.urlList?.[0])
+        .filter(Boolean),
+    };
+    console.log(`[emote] ${message.nickname}: ${message.emoteImages.length} sticker(s)`);
+    if (message.emoteImages.length) emitLiveEvent(message);
+  } catch (err) {
+    liveLog('error', { where: 'emote-handler', user: tiktokHandle(data?.user), error: err.message });
+    console.error('[emote] EMOTE handler threw', {
+      handle: tiktokHandle(data?.user),
+      error: err.stack || err.message,
+    });
+  }
+});
+
+// DISCONNECTED lives on ControlEvent; WebcastEvent.DISCONNECTED is undefined.
+tiktokConnection.on(ControlEvent.DISCONNECTED, () => {
+  console.log('Disconnected from TikTok live. Retrying...');
+  liveLog('tiktok-state', { event: 'disconnected' });
+  tiktokLiveConnected = false;
+  broadcast(tiktokConnectionPayload('หลุดจากไลฟ์ กำลังเชื่อมต่อใหม่...'));
+  setTimeout(connectToTikTok, 5000);
+});
 
 // Exposed only so the offline test harness can drive a Comment through the
 // song request path without a live TikTok room. Nothing in the server itself

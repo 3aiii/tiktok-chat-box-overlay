@@ -50,6 +50,10 @@ test('malformed and unknown commands are dropped', () => {
   }
 });
 
+test('walkers-restore carries nothing but its type', () => {
+  assert.deepStrictEqual(cleanCommand({ type: 'walkers-restore', room: 'x', extra: '<script>' }), { type: 'walkers-restore' });
+});
+
 test('timer-start needs a sane duration', () => {
   assert.deepStrictEqual(cleanCommand({ type: 'timer-start', durationMs: 300000 }), { type: 'timer-start', durationMs: 300000 });
   for (const durationMs of ['abc', null, NaN, Infinity, -5, 0, 500, 25 * 60 * 60 * 1000]) {

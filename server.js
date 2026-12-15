@@ -9,10 +9,14 @@ const { URL } = require('url');
 const { startYouTubeChat } = require('./youtube-chat');
 const { createDonations } = require('./donations');
 const { createRequestGuard, cleanCommand } = require('./request-guard');
+const { startMockLive } = require('./mock-live');
 
 const TIKTOK_USERNAME = process.env.TIKTOK_USERNAME || 'your_tiktok_username';
 const WS_PORT = process.env.WS_PORT || 8081;
 const HTTP_PORT = process.env.HTTP_PORT || 8080;
+// MOCK=1 swaps TikTok, YouTube chat and EasyDonate for fake traffic (see
+// mock-live.js) -- nothing connects out and nothing touches the real history.
+const MOCK_MODE = process.env.MOCK === '1';
 // The address both servers listen on. 127.0.0.1 keeps them to this PC; set
 // BIND_HOST=0.0.0.0 only to open the Panel from another device on the LAN --
 // then anyone on that network can use it too (see request-guard.js).
@@ -40,17 +44,18 @@ let ttsSpeed = 1.5;
 // queueing every line.
 let ttsReadChance = 1;
 
-// Whether the server currently has a live TikTok room connection. Distinct from
+// Whether the server currently has a live TikTok room connection (real mode)
+// or is generating fake events (mock mode, always "connected"). Distinct from
 // a browser's own WebSocket link to this server -- that can be open while
 // TikTok itself is offline, which is exactly the case this flag exists to
 // surface on the control room's LIVE badge.
-let tiktokLiveConnected = false;
+let tiktokLiveConnected = MOCK_MODE;
 
 // The TikTok room of the live we're reading (each go-live gets a new one;
 // reconnecting mid-live keeps it). Stamped on every Gift history entry, so
 // "this live" survives a server restart -- /walkers crowns the top gifter of
 // the current room.
-let currentRoomId = '';
+let currentRoomId = MOCK_MODE ? 'mock' : '';
 
 // How many consecutive times connectToTikTok has failed since the last
 // success; surfaced in tiktokConnectionPayload's detail so the control
@@ -74,11 +79,15 @@ function tiktokConnectionPayload(detailOverride) {
 // one platform dropping doesn't mark the other offline.
 const YOUTUBE_CHANNEL = (process.env.YOUTUBE_CHANNEL || '').trim();
 const YOUTUBE_VIDEO_ID = (process.env.YOUTUBE_VIDEO_ID || '').trim();
-const YOUTUBE_ENABLED = Boolean(YOUTUBE_CHANNEL || YOUTUBE_VIDEO_ID);
-let youtubeState = { connected: false, detail: 'กำลังเชื่อมต่อ YouTube…' };
+// Mock mode fakes YouTube chat instead, so the panel shows a "connected"
+// YouTube badge for it.
+const YOUTUBE_ENABLED = Boolean(YOUTUBE_CHANNEL || YOUTUBE_VIDEO_ID) && !MOCK_MODE;
+let youtubeState = MOCK_MODE
+  ? { connected: true, detail: 'MOCK: แชท YouTube ปลอม' }
+  : { connected: false, detail: 'กำลังเชื่อมต่อ YouTube…' };
 
 function youtubeConnectionPayload() {
-  return { type: 'youtube-connection-state', enabled: YOUTUBE_ENABLED, ...youtubeState };
+  return { type: 'youtube-connection-state', enabled: YOUTUBE_ENABLED || MOCK_MODE, ...youtubeState };
 }
 
 // Proxies Google Translate's TTS endpoint so the chat widget can fetch audio
@@ -630,7 +639,10 @@ function handleTitleRequestComment(message) {
 // dashboard "count" setting (5 by default) and keys them by exact name, so
 // "Skyfall" and "skyfall" split and anyone past rank 5 is lost. Having every
 // donation lets withExtraEntry merge them by name/alias.
-const DONATION_POLLING = Boolean(EASYDONATE_API_KEY);
+//
+// Off in mock mode, which sends its own `donation` events and serves
+// MOCK_LEADERBOARD even when a key is set.
+const DONATION_POLLING = Boolean(EASYDONATE_API_KEY) && !MOCK_MODE;
 
 const donations = createDonations({
   apiKey: EASYDONATE_API_KEY,
@@ -645,10 +657,10 @@ const donations = createDonations({
 
 if (DONATION_POLLING) donations.start();
 
-// Falls back to mock data when no key is configured, so the /top-donate
-// widget works out of the box.
+// Falls back to mock data when no key is configured (or in mock mode), so
+// the /top-donate widget works out of the box.
 async function handleLeaderboard(req, res) {
-  if (!EASYDONATE_API_KEY) {
+  if (!DONATION_POLLING) {
     sendJson(res, 200, { leaderboard: withExtraEntry(MOCK_LEADERBOARD), mock: true });
     return;
   }
@@ -951,8 +963,9 @@ console.log(`WebSocket server listening on ws://localhost:${WS_PORT}`);
 // Gift history: every Gift appended to logs/gifts-YYYY-MM-DD.jsonl (local
 // date), unlike the in-memory session `stats`, so /gifts can show today /
 // yesterday / 7 / 30 days and survives a server restart. One file per day
-// keeps a range read to the handful of files it actually covers.
-const GIFT_LOG_DIR = path.join(__dirname, 'logs');
+// keeps a range read to the handful of files it actually covers. MOCK=1 uses
+// its own folder so fake Gifts never mix into the real history.
+const GIFT_LOG_DIR = path.join(__dirname, 'logs', MOCK_MODE ? 'mock-gifts' : '');
 fs.mkdirSync(GIFT_LOG_DIR, { recursive: true });
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -1056,7 +1069,7 @@ async function backupGiftHistory() {
   }
 }
 
-if (GIFT_BACKUP_DIR) {
+if (GIFT_BACKUP_DIR && !MOCK_MODE) {
   backupGiftHistory();
   setInterval(backupGiftHistory, GIFT_BACKUP_INTERVAL_MS);
 }
@@ -1416,7 +1429,12 @@ function connectToTikTok() {
       setTimeout(connectToTikTok, 10000);
     });
 }
-connectToTikTok();
+
+if (MOCK_MODE) {
+  startMockLive({ handleIncomingComment, emitLiveEvent, broadcast });
+} else {
+  connectToTikTok();
+}
 
 // The viewer's @handle. tiktok-live-connector 2.x decodes with the v3
 // proto, where it's `displayId`; `uniqueId` was the v2 name and is now

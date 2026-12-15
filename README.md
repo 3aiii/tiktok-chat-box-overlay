@@ -87,6 +87,8 @@ network can then use it too. Turn it back off after the stream.
   Google Translate fallback, with playback speed also configurable) and `canvas-confetti`
   (`/vendor/confetti.js`) so nothing hits external CDNs at runtime, and serves the EasyDonate
   leaderboard (`/api/leaderboard`, falling back to mock data when no API key is set).
+  `MOCK=1` in `.env` swaps TikTok, YouTube chat and EasyDonate for fake traffic (`mock-live.js`) so
+  every widget and the panel can be tried offline; fake Gifts go to `logs/mock-gifts/`.
 - Each overlay is its own page, added as a separate OBS/Streamlabs Browser Source and positioned
   independently: `/chat` (chat/gift cards + TTS), `/pinned` (a single pinned comment shown large),
   `/top-donate` (EasyDonate leaderboard, auto-cycling), `/timer` (BRB countdown). They live under

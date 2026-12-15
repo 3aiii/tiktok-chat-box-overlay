@@ -132,13 +132,18 @@ function startMockLive({ handleIncomingComment, emitLiveEvent, broadcast }) {
 
   // /follow alerts once per user per session, so reusing the nickname as the
   // user id would stop the alerts after every mock name had followed once.
+  // The id shows as the @handle on the ticket, so keep it handle-shaped. The
+  // first one comes early, so opening /follow doesn't look broken.
   let followSeq = 0;
-  setInterval(() => {
+  const mockFollow = () => {
     followSeq += 1;
-    const viewer = { ...mockViewer(randomItem(mockUsers)), user: `mock-follow-${followSeq}` };
+    const viewer = mockViewer(randomItem(mockUsers));
+    const handle = viewer.nickname.replace(/[^a-z0-9_.]/gi, '').toLowerCase() || 'viewer';
     console.log(`[MOCK] ${viewer.nickname} followed`);
-    emitLiveEvent({ type: 'follow', ...viewer });
-  }, 15000);
+    emitLiveEvent({ type: 'follow', ...viewer, user: `${handle}_${followSeq}` });
+  };
+  setTimeout(mockFollow, 3000);
+  setInterval(mockFollow, 10000);
 
   // Shaped like donations.js's onDonation, for /walkers donor cats.
   let donationSeq = 0;

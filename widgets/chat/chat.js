@@ -96,19 +96,62 @@ function isGibberishSpam(collapsedText) {
 
 const HANDLE_DIGITS_SPOKEN = 3;
 
+const THAI_DIGIT_WORDS = ["ศูนย์", "หนึ่ง", "สอง", "สาม", "สี่", "ห้า", "หก", "เจ็ด", "แปด", "เก้า"];
+
+// 0..999 as Thai words ("200" -> "สองร้อย", "21" -> "ยี่สิบเอ็ด"), so TTS
+// reads a handle's number as a number instead of digit by digit.
+function thaiNumberWords(n) {
+  if (n === 0) return THAI_DIGIT_WORDS[0];
+  const hundreds = Math.floor(n / 100);
+  const tens = Math.floor(n / 10) % 10;
+  const ones = n % 10;
+  let words = hundreds ? THAI_DIGIT_WORDS[hundreds] + "ร้อย" : "";
+  if (tens) words += (tens === 1 ? "" : tens === 2 ? "ยี่" : THAI_DIGIT_WORDS[tens]) + "สิบ";
+  if (ones) words += ones === 1 && n > 1 ? "เอ็ด" : THAI_DIGIT_WORDS[ones];
+  return words;
+}
+
 function sanitizeNicknameForSpeech(nickname) {
   const raw = (nickname || "").trim();
 
   const handle = /^@?([\p{L}\p{M}]+(?:[\s._-]+[\p{L}\p{M}]+)*)[\s._-]*(\d+)$/u.exec(raw);
   if (handle) {
     const name = handle[1].replace(/[._-]+/g, " ").replace(/\s+/g, " ").trim();
-    return name + handle[2].slice(0, HANDLE_DIGITS_SPOKEN);
+    return name + " " + thaiNumberWords(Number(handle[2].slice(0, HANDLE_DIGITS_SPOKEN)));
   }
 
   return raw
     .replace(/[^\p{L}\p{M}\s]+/gu, "")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+// TikTok @mentions are uniqueIds (ASCII letters, digits, _ and .), so a
+// mention stops at the first other character. Default handles ("user" plus
+// digits) carry no name worth reading and are dropped.
+const SPOKEN_MENTION_PATTERN = /(?<![A-Za-z0-9_.])@[A-Za-z0-9_.]*[A-Za-z0-9_]/g;
+const LEADING_MENTIONS_PATTERN = /^(?:\s*@[A-Za-z0-9_.]*[A-Za-z0-9_])+/;
+const DEFAULT_HANDLE_PATTERN = /^@user\d+$/i;
+
+const mentionName = (mention) => (DEFAULT_HANDLE_PATTERN.test(mention) ? "" : sanitizeNicknameForSpeech(mention));
+
+// Splits a Comment into what TTS says: mentions at the start become an
+// addressee prefix ("ถึง mint200, " or "ถึง mint200 และอีก 2 คน, "), mentions
+// in the middle are read as names. body is empty when the Comment was only
+// mentions.
+function mentionsForSpeech(comment) {
+  const leading = (comment.match(LEADING_MENTIONS_PATTERN) || [""])[0];
+  const leadingMentions = leading.match(SPOKEN_MENTION_PATTERN) || [];
+  const firstName = leadingMentions.map(mentionName).find(Boolean);
+  const others = leadingMentions.length - 1;
+  const prefix = firstName ? `ถึง ${firstName}${others > 0 ? ` และอีก ${others} คน` : ""}, ` : "";
+  const body = comment
+    .slice(leading.length)
+    .replace(SPOKEN_MENTION_PATTERN, mentionName)
+    .replace(/\s+/g, " ")
+    .replace(/^[\s,.:;!?-]+/, "")
+    .trim();
+  return { prefix, body };
 }
 
 const GIBBERISH_MIN_LENGTH = 8;
@@ -352,15 +395,17 @@ function handleWsMessage(data) {
   if (data.type !== "chat") return;
   addChatLine(data.nickname, data.comment, data.avatarUrl, data.platform);
   const userKey = data.user || data.nickname;
-  const collapsedComment = collapseRepeatsForSpeech(data.comment);
+  const { prefix, body } = mentionsForSpeech(data.comment);
+  const collapsedComment = collapseRepeatsForSpeech(body);
   const skipReasons = [];
+  if (!body) skipReasons.push("mention-only");
   if (isSpamRepeat(userKey, data.comment)) skipReasons.push("spam-repeat");
   if (containsBlockedWord(data.comment)) skipReasons.push("blocked-word");
   if (containsGayWord(data.comment)) skipReasons.push("gay-word");
   if (isMalformedThai(data.comment)) skipReasons.push("malformed-thai");
   if (containsMathSymbolSpam(data.comment)) skipReasons.push("math-symbol-spam");
   if (isGibberishSpam(collapsedComment)) skipReasons.push("gibberish-spam");
-  if (isAlphanumericGibberish(data.comment)) skipReasons.push("alphanumeric-gibberish");
+  if (isAlphanumericGibberish(body)) skipReasons.push("alphanumeric-gibberish");
   if (data.isSongRequest) skipReasons.push("song-request");
   // Rolled last so the log only blames chance for Comments that would
   // otherwise have been read.
@@ -368,7 +413,7 @@ function handleWsMessage(data) {
   if (skipReasons.length) {
     console.warn("[tts] skipped", JSON.stringify({ nickname: data.nickname, user: data.user, comment: data.comment, userKey, skipReasons }));
   } else {
-    speak(collapsedComment);
+    speak(prefix + collapsedComment);
   }
 }
 
